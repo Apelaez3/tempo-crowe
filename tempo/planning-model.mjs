@@ -1,4 +1,4 @@
-import { addDays, projects, sumMinutes, weekDays, weekOf } from './model.mjs';
+import { addDays, dateKey, parseDate, projects, sumMinutes, weekDays, weekOf } from './model.mjs';
 
 export const roles = { senior: 'Senior', assistant: 'Asistente' };
 export const staff = {
@@ -55,6 +55,27 @@ export function calendarFor(planning, week) {
       free: Math.max(0, capacity - assigned), billableRate: capacity ? Math.round((assigned - internal) * 100 / capacity) : null,
     };
   });
+}
+
+export function startOfMonth(date, offset = 0) {
+  const start = parseDate(date);
+  start.setMonth(start.getMonth() + offset, 1);
+  return dateKey(start);
+}
+
+export function calendarForMonth(planning, date) {
+  const start = startOfMonth(date);
+  const end = startOfMonth(start, 1);
+  const weeks = [];
+  for (let week = weekOf(start); week < end; week = addDays(week, 7)) {
+    const people = calendarFor(planning, week);
+    const days = weekDays(week).map((date, index) => ({
+      date, inMonth: date >= start && date < end,
+      people: people.map(({ person, daily }) => ({ person, ...daily[index] })),
+    }));
+    weeks.push({ days, weeklyAlerts: people.filter(person => person.excess > 0).length });
+  }
+  return weeks;
 }
 
 export function planRows(planning, entries, { week, client, project, role }) {

@@ -1,5 +1,5 @@
-import { addDays, formatMinutes, parseDate, projects, weekDays } from './model.mjs';
-import { calendarFor, capacityKey, clients, matchesAssignment, matchesBudget, planRows, roles, staff } from './planning-model.mjs';
+import { addDays, formatMinutes, parseDate, projects, weekDays, weekOf } from './model.mjs';
+import { calendarFor, calendarForMonth, capacityKey, clients, matchesAssignment, matchesBudget, planRows, roles, staff, startOfMonth } from './planning-model.mjs';
 
 const option = (value, name, selected) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${name}</option>`;
 const projectOptions = (selected, client = '') => Object.entries(projects)
@@ -10,6 +10,8 @@ const staffOptions = selected => Object.entries(staff).map(([id, person]) => opt
 const hours = minutes => `${formatMinutes(minutes)} h`;
 const weekDay = new Intl.DateTimeFormat('es-CO', { weekday: 'short', day: 'numeric' });
 const longDay = new Intl.DateTimeFormat('es-CO', { dateStyle: 'full' });
+const monthYear = new Intl.DateTimeFormat('es-CO', { month: 'long', year: 'numeric' });
+const shortWeekday = new Intl.DateTimeFormat('es-CO', { weekday: 'short' });
 
 function budgetTable(rows) {
   if (!rows.length) return '<p class="empty-state">No hay horas para estos filtros. Puedes crear un presupuesto o una asignación.</p>';
@@ -34,9 +36,9 @@ function budgetTable(rows) {
     </tr></thead>${body}<tfoot><tr><th scope="row" colspan="2">Total visible</th><td>${totals.missing === rows.length ? '—' : hours(totals.budgeted)}${totals.missing > 0 && totals.missing < rows.length ? ' <small>(parcial)</small>' : ''}</td><td>${hours(totals.assigned)}</td><td>${hours(totals.actual)}</td><td colspan="2"></td></tr></tfoot></table></div>`;
 }
 
-function calendarTable(calendar, week, today) {
+function calendarTable(calendar, week, today, selectedDate) {
   const headers = weekDays(week).map(date =>
-    `<th scope="col" class="${date === today ? 'today' : ''}">${weekDay.format(parseDate(date)).replaceAll('.', '')}</th>`).join('');
+    `<th scope="col" data-week-date="${date}" tabindex="-1" class="${date === today || date === selectedDate ? 'today' : ''}">${weekDay.format(parseDate(date)).replaceAll('.', '')}</th>`).join('');
   const rows = calendar.map(({ employee, person, daily, capacity, assigned, excess, free, billableRate }) => {
     const cells = daily.map(day => {
       const dateLabel = longDay.format(parseDate(day.date));
@@ -60,6 +62,28 @@ function calendarTable(calendar, week, today) {
   return `<div class="table-scroll"><table class="planning-table calendar-table"><thead><tr><th scope="col">Funcionario</th>${headers}<th scope="col">Semana asignada / capacidad</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
+function monthTable(weeks, selectedDate, today) {
+  const headers = weeks[0].days.map(({ date }) =>
+    `<th scope="col">${shortWeekday.format(parseDate(date)).replaceAll('.', '')}</th>`).join('');
+  const rows = weeks.map(({ days }) => `<tr>${days.map(day => {
+    if (!day.inMonth) return '<td class="month-outside"></td>';
+    const { date, people } = day;
+    const assigned = people.filter(person => person.assigned > 0);
+    return `<td data-month-date="${date}" class="${assigned.some(person => person.excess) ? 'calendar-over' : ''}">
+      <button class="month-day ${date === selectedDate ? 'month-selected' : ''}" data-plan="open-day" data-date="${date}"
+        ${date === today ? 'aria-current="date"' : ''} aria-label="Abrir semana del ${longDay.format(parseDate(date))}">${parseDate(date).getDate()}</button>
+      ${assigned.map(({ person, assigned, excess, assignments }) => `<div class="month-person">
+        <div><strong>${person.name}</strong><span>${hours(assigned)}</span></div>
+        <small>${assignments.map(item => projects[item.project].name).join(' · ')}</small>
+        ${excess ? `<small class="over-day">Exceso ${hours(excess)}</small>` : ''}
+      </div>`).join('')}
+    </td>`;
+  }).join('')}</tr>`).join('');
+  return `<div class="table-scroll month-scroll" tabindex="0" aria-label="Vista mensual desplazable">
+    <table class="planning-table month-table" aria-label="Asignaciones del mes"><thead><tr>${headers}</tr></thead><tbody>${rows}</tbody></table>
+  </div>`;
+}
+
 function parseHours(value, maximum, minimum = 0) {
   const match = /^(\d{1,5})(?::([0-5]\d))?$/.exec(value.trim());
   if (!match) return null;
@@ -68,7 +92,9 @@ function parseHours(value, maximum, minimum = 0) {
 }
 
 export function initPlanning({ today, currentWeek, weekLabel, state, commit, render, heading, escape }) {
+  let selectedDate = today;
   let week = currentWeek;
+  let calendarView = 'week';
   let filters = { client: '', project: '', role: '', scope: 'week' };
   let editing;
   let opener;
@@ -78,20 +104,37 @@ export function initPlanning({ today, currentWeek, weekLabel, state, commit, ren
   const error = dialog.querySelector('.form-error');
   const removeButton = dialog.querySelector('[data-plan="remove"]');
 
+  function selectDate(date) {
+    selectedDate = date;
+    week = weekOf(date);
+  }
+
   function view() {
     const { planning, entries } = state();
     const rows = planRows(planning, entries, { ...filters, week: filters.scope === 'week' ? week : null });
-    const calendar = calendarFor(planning, week);
-    const overDaily = calendar.flatMap(person => person.daily.filter(day => day.excess)).length;
-    const overWeekly = calendar.filter(person => person.excess).length;
+    const monthly = calendarView === 'month';
+    const calendar = monthly ? calendarForMonth(planning, selectedDate) : calendarFor(planning, week);
+    const overDaily = monthly
+      ? calendar.flatMap(item => item.days.filter(day => day.inMonth).flatMap(day => day.people)).filter(day => day.excess).length
+      : calendar.flatMap(person => person.daily).filter(day => day.excess).length;
+    const overWeekly = monthly
+      ? calendar.reduce((total, item) => total + item.weeklyAlerts, 0) : calendar.filter(person => person.excess).length;
+    const navigation = `<div class="segmented">
+      <button class="button icon" data-plan="previous" aria-label="${monthly ? 'Mes anterior' : 'Semana anterior'}">‹</button>
+      <button class="button" data-plan="current">${monthly ? 'Este mes' : 'Esta semana'}</button>
+      <button class="button icon" data-plan="next" aria-label="${monthly ? 'Mes siguiente' : 'Semana siguiente'}">›</button>
+    </div>`;
     return heading('CARGABILIDAD', 'Planificación', 'Distribuye horas por encargo y revisa la capacidad de cada funcionario.',
       '<button class="button" data-plan="budget">Presupuestar horas</button><button class="button primary" data-plan="assignment">＋ Asignar horas</button>') + `
       <div class="plan-toolbar">
-        <div><strong>${weekLabel(week)}</strong><span class="muted">Semana de planificación</span></div>
-        <div class="segmented">
-          <button class="button icon" data-plan="previous" aria-label="Semana anterior">‹</button>
-          <button class="button" data-plan="current">Esta semana</button>
-          <button class="button icon" data-plan="next" aria-label="Semana siguiente">›</button>
+        <div><strong>${weekLabel(week)}</strong><span class="muted">${monthly ? 'Semana del resumen' : 'Semana de planificación'}</span></div>
+        <div class="plan-navigation">
+          <form id="plan-jump">
+            <label for="plan-jump-date">Ir ${monthly ? 'al mes' : 'a la semana'} de</label>
+            <input id="plan-jump-date" name="date" type="date" value="${monthly ? selectedDate : week}" required>
+            <button class="button" aria-label="${monthly ? 'Mostrar mes elegido' : 'Mostrar semana elegida'}">Ir</button>
+          </form>
+          ${monthly ? '' : navigation}
         </div>
       </div>
       <section class="panel plan-panel" aria-labelledby="plan-budget-title">
@@ -106,19 +149,29 @@ export function initPlanning({ today, currentWeek, weekLabel, state, commit, ren
       </section>
       <section class="panel plan-panel" aria-labelledby="plan-calendar-title">
         <div class="panel-heading"><div><h2 id="plan-calendar-title">Calendario de asignaciones</h2><span class="muted">El calendario suma todos los encargos y las actividades internas.</span></div>
-          <div class="calendar-alerts" aria-label="Alertas de sobreasignación">
-            <span class="pill ${overDaily ? 'returned' : 'approved'}">${overDaily} ${overDaily === 1 ? 'alerta diaria' : 'alertas diarias'}</span>
-            <span class="pill ${overWeekly ? 'returned' : 'approved'}">${overWeekly} ${overWeekly === 1 ? 'alerta semanal' : 'alertas semanales'}</span>
+          <div class="calendar-controls">
+            <div class="segmented" role="group" aria-label="Vista del calendario">
+              <button class="button" data-plan="view-week" aria-pressed="${!monthly}">Semana</button>
+              <button class="button" data-plan="view-month" aria-pressed="${monthly}">Mes</button>
+            </div>
+            <div class="calendar-alerts" aria-label="Alertas de sobreasignación">
+              <span class="pill ${overDaily ? 'returned' : 'approved'}">${overDaily} ${overDaily === 1 ? 'alerta diaria' : 'alertas diarias'}</span>
+              <span class="pill ${overWeekly ? 'returned' : 'approved'}">${overWeekly} ${overWeekly === 1 ? 'alerta semanal' : 'alertas semanales'}</span>
+            </div>
           </div>
         </div>
-        ${calendarTable(calendar, week, today)}
-        <div class="panel-footer"><span class="muted">Selecciona la capacidad de un día para ajustar la jornada o registrar una ausencia.</span></div>
+        ${monthly ? `<div class="calendar-month-nav"><strong>${monthYear.format(parseDate(selectedDate))}</strong>${navigation}</div>
+          ${monthTable(calendar, selectedDate, today)}` : calendarTable(calendar, week, today, selectedDate)}
+        <div class="panel-footer"><span class="muted">${monthly
+          ? 'Selecciona un día para ver su semana y editar las asignaciones. Las alertas semanales incluyen las semanas que cruzan de mes.'
+          : 'Selecciona la capacidad de un día para ajustar la jornada o registrar una ausencia.'}</span></div>
       </section>`;
   }
 
   function open(kind, button) {
     opener = button;
-    const { project = '', role = '', employee = 'ana', date = week } = button.dataset;
+    const defaultDate = calendarView === 'month' ? selectedDate : week === currentWeek ? today : week;
+    const { project = '', role = '', employee = 'ana', date = defaultDate } = button.dataset;
     const { planning } = state();
     let current;
     if (kind === 'budget') current = planning.budgets.find(item => matchesBudget(item, { week, project, role }));
@@ -140,7 +193,7 @@ export function initPlanning({ today, currentWeek, weekLabel, state, commit, ren
     }
     if (kind === 'assignment') {
       editor.innerHTML = `<label>Funcionario<select required name="employee">${staffOptions(employee)}</select></label>` + selectProject +
-        `<label>Fecha<input name="date" type="date" value="${date}" min="${week}" max="${addDays(week, 6)}" required></label>` + duration(current?.minutes);
+        `<label>Fecha<input name="date" type="date" value="${date}" required></label>` + duration(current?.minutes);
       removeButton.hidden = !current;
     }
     if (kind === 'capacity') {
@@ -151,8 +204,11 @@ export function initPlanning({ today, currentWeek, weekLabel, state, commit, ren
     dialog.showModal();
   }
 
-  function updatePlanning(next, message) {
+  function updatePlanning(next, message, date = selectedDate) {
+    const previousDate = selectedDate;
+    selectDate(date);
     if (commit({ ...state(), planning: next }, message)) dialog.close();
+    else selectDate(previousDate);
   }
 
   function remove() {
@@ -203,11 +259,19 @@ export function initPlanning({ today, currentWeek, weekLabel, state, commit, ren
         showError('Ya existe una asignación para ese funcionario, encargo y día. Abre su registro en el calendario para editarla.');
         return;
       }
-      updatePlanning({ ...planning, assignments: [...assignments, assignment] }, 'Asignación guardada.');
+      updatePlanning({ ...planning, assignments: [...assignments, assignment] }, 'Asignación guardada.', assignment.date);
     }
     if (kind === 'capacity') {
       updatePlanning({ ...planning, capacity: { ...planning.capacity, [capacityKey(employee, date)]: minutes } }, 'Capacidad actualizada.');
     }
+  });
+
+  document.addEventListener('submit', event => {
+    if (event.target.id !== 'plan-jump') return;
+    event.preventDefault();
+    selectDate(event.target.elements.date.value);
+    render();
+    document.querySelector('#plan-jump-date')?.focus();
   });
 
   document.addEventListener('click', event => {
@@ -215,9 +279,22 @@ export function initPlanning({ today, currentWeek, weekLabel, state, commit, ren
     if (!button) return;
     const action = button.dataset.plan;
     if (['previous', 'current', 'next'].includes(action)) {
-      week = action === 'current' ? currentWeek : addDays(week, action === 'previous' ? -7 : 7);
+      const step = action === 'previous' ? -1 : 1;
+      selectDate(action === 'current' ? today : calendarView === 'month'
+        ? startOfMonth(selectedDate, step) : addDays(selectedDate, step * 7));
       render();
       document.querySelector(`[data-plan="${action}"]`)?.focus();
+    }
+    if (action === 'view-week' || action === 'view-month') {
+      calendarView = action === 'view-month' ? 'month' : 'week';
+      render();
+      document.querySelector(`[data-plan="${action}"]`)?.focus();
+    }
+    if (action === 'open-day') {
+      selectDate(button.dataset.date);
+      calendarView = 'week';
+      render();
+      document.querySelector(`[data-week-date="${selectedDate}"]`)?.focus();
     }
     if (['assignment', 'budget', 'capacity'].includes(action)) open(action, button);
     if (action === 'remove') remove();
