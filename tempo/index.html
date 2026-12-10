@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8f5">
+  <title>Tempo | Registro de horas</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#hoja" class="brand"><span class="brand-icon" aria-hidden="true">◷</span>Tempo<span class="brand-dot">.</span></a>
+      <nav aria-label="Navegación principal">
+        <a href="#hoja">Mi hoja</a>
+        <a href="#planificacion">Planificación</a>
+        <a href="#aprobaciones">Aprobaciones</a>
+        <a href="#informes">Informes</a>
+      </nav>
+      <div class="profile"><span class="avatar">AM</span><span class="profile-name">Ana Martínez<small>Datos de ejemplo</small></span></div>
+    </div>
+  </header>
+  <main class="layout">
+    <div id="app"></div>
+  </main>
+  <footer class="layout footer"><span>Tempo <strong>·</strong> Registro de horas</span><span><i></i> Datos guardados en este navegador</span></footer>
+  <dialog id="entry-dialog" aria-labelledby="dialog-title">
+    <form id="entry-form">
+      <div class="dialog-heading"><h2 id="dialog-title"></h2><button type="button" class="button icon" data-action="close" aria-label="Cerrar">×</button></div>
+      <label>Proyecto<select name="project" required></select></label>
+      <label>Tarea<select name="task" required></select></label>
+      <div class="form-row">
+        <label>Fecha<input name="date" type="date" required></label>
+        <label>Duración (h:mm)<input name="duration" autocomplete="off" placeholder="1:30" required></label>
+      </div>
+      <label>Descripción<textarea name="memo" maxlength="300" rows="3" placeholder="¿En qué trabajaste?"></textarea></label>
+      <label class="check"><input type="checkbox" name="billable"> Marcar como facturable</label>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="button danger" data-action="delete" hidden>Eliminar</button><button type="button" class="button" data-action="close">Cancelar</button><button class="button primary" id="entry-submit">Guardar registro</button></div>
+    </form>
+  </dialog>
+  <dialog id="planning-dialog" aria-labelledby="planning-dialog-title">
+    <form>
+      <div class="dialog-heading"><h2 id="planning-dialog-title"></h2><button type="button" class="button icon" data-plan="close" aria-label="Cerrar">×</button></div>
+      <div class="planning-fields"></div>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="button danger" data-plan="remove" hidden>Eliminar</button><button type="button" class="button" data-plan="close">Cancelar</button><button class="button primary">Guardar</button></div>
+    </form>
+  </dialog>
+  <div class="toast" role="status" hidden></div>
+</body>
+</html>
